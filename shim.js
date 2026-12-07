@@ -238,11 +238,32 @@
     for (var i = 0; i < FORMATS.length; i++) { var e = zip.file(FORMATS[i] + '.docx'); if (e) map[FORMATS[i]] = await e.async('arraybuffer'); }
     return map;
   }
+  /* Word formats published next to the app: loaded once and kept on this device, like the iPhone file's built-in formats */
+  var autoFormats = null;
+  function loadPublishedFormats() {
+    if (!autoFormats) autoFormats = fetch('CaseDesk_formats_setup.json', { cache: 'no-cache' }).then(function (r) {
+      if (!r.ok) throw new Error('none'); return r.json();
+    }).then(function (j) {
+      var fm = (j && j._formats) || j || {}, map = {};
+      FORMATS.forEach(function (k) { if (fm[k]) map[k] = b64buf(fm[k]); });
+      return storeFormats(map).catch(function () {}).then(function () { return map; });
+    }).catch(function () { autoFormats = null; return {}; });
+    return autoFormats;
+  }
   if (!BUILT_IN) {
-    window.CASEDESK_FORMATS = function (name) { return idb('readonly', function (s) { return s.get(name); }).catch(function () { return null; }); };
-    window.CASEDESK_HAS_FORMATS = async function () {
-      try { var b = await idb('readonly', function (s) { return s.get('report'); }); return !!b; } catch (e) { return false; }
+    window.CASEDESK_FORMATS = async function (name) {
+      var b = null;
+      try { b = await idb('readonly', function (s) { return s.get(name); }); } catch (e) {}
+      if (b) return b;
+      var map = await loadPublishedFormats();
+      return map[name] || null;
     };
+    window.CASEDESK_HAS_FORMATS = async function () {
+      try { var b = await idb('readonly', function (s) { return s.get('report'); }); if (b) return true; } catch (e) {}
+      var map = await loadPublishedFormats();
+      return !!map.report;
+    };
+    if (/^https?:$/.test(location.protocol)) loadPublishedFormats();
   }
 
   /* A backup or setup file: case data (compatible with CaseDesk and Alpha Dashboard), optionally with Word formats under "_formats" */
