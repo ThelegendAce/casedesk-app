@@ -97,7 +97,9 @@
   }
 
   /* ---------- reading photos ---------- */
-  var BASE = new URL('ocr/', location.href).href;
+  var BASE = (location.protocol === 'http:' || location.protocol === 'https:')
+    ? new URL('ocr/', location.href).href
+    : 'https://thelegendace.github.io/casedesk-app/ocr/';
   var S = {};          // owner -> {status, kind, progress, step, fields, text, error}
   var live = {};       // owner -> function that redraws its box if still on screen
   var workerP = null, readingFor = null;
@@ -106,14 +108,37 @@
 
   function getWorker() {
     if (!workerP) {
-      workerP = Tesseract.createWorker('eng', 1, {
-        workerPath: BASE + 'worker.min.js', corePath: BASE, langPath: BASE.replace(/\/$/, ''),
-        gzip: true, workerBlobURL: false,
+      if (typeof Tesseract === 'undefined') {
+        return Promise.reject(new Error('Tesseract OCR engine is not loaded'));
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return Promise.reject(new Error('Offline on iPhone: OCR needs internet once to download English language data. Enter details manually or connect briefly.'));
+      }
+      var cfg = {
+        workerPath: BASE + 'worker.min.js',
+        corePath: BASE,
+        langPath: BASE.replace(/\/$/, ''),
+        gzip: true,
+        workerBlobURL: true,
         logger: function (m) {
           var st = readingFor && S[readingFor];
           if (st && st.status === 'reading' && m && typeof m.progress === 'number') { st.progress = m.progress; redraw(readingFor); }
         }
-      }).catch(function (e) { workerP = null; throw e; });
+      };
+      workerP = Tesseract.createWorker('eng', 1, cfg).catch(function (err) {
+        if (BASE !== 'https://thelegendace.github.io/casedesk-app/ocr/') {
+          BASE = 'https://thelegendace.github.io/casedesk-app/ocr/';
+          cfg.workerPath = BASE + 'worker.min.js';
+          cfg.corePath = BASE;
+          cfg.langPath = BASE.replace(/\/$/, '');
+          return Tesseract.createWorker('eng', 1, cfg);
+        }
+        workerP = null;
+        throw err;
+      }).catch(function (e) {
+        workerP = null;
+        throw new Error('OCR recognition error: ' + ((e && e.message) || e) + '. Check internet connection or place ocr/ folder next to this file.');
+      });
     }
     return workerP;
   }
