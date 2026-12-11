@@ -102,7 +102,7 @@
     : 'https://thelegendace.github.io/casedesk-app/ocr/';
   var S = {};          // owner -> {status, kind, progress, step, fields, text, error}
   var live = {};       // owner -> function that redraws its box if still on screen
-  var workerP = null, readingFor = null;
+  var workerP = null, readingFor = null, ocrProg = null;
   function redraw(owner) { var f = live[owner]; if (f) f(); }
   function redrawAll() { Object.keys(live).forEach(redraw); }
 
@@ -111,9 +111,6 @@
       if (typeof Tesseract === 'undefined') {
         return Promise.reject(new Error('Tesseract OCR engine is not loaded'));
       }
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        return Promise.reject(new Error('Offline on iPhone: OCR needs internet once to download English language data. Enter details manually or connect briefly.'));
-      }
       var cfg = {
         workerPath: BASE + 'worker.min.js',
         corePath: BASE,
@@ -121,6 +118,7 @@
         gzip: true,
         workerBlobURL: true,
         logger: function (m) {
+          if (ocrProg && m && typeof m.progress === 'number' && /recogni/.test(m.status || '')) { try { ocrProg(m.progress); } catch (e) {} }
           var st = readingFor && S[readingFor];
           if (st && st.status === 'reading' && m && typeof m.progress === 'number') { st.progress = m.progress; redraw(readingFor); }
         }
@@ -382,6 +380,13 @@
     window.CASEDESK_SCAN = renderLetter;
     window.CASEDESK_LABELSCAN = renderLabel;
   }
+  /* plain text from one photo, for the entries wizard in Documents */
+  if (window.Tesseract) window.CASEDESK_OCR = async function (file, onProgress) {
+    var w = await getWorker(); ocrProg = onProgress || null;
+    try { var im = await loadImage(file); var r = await w.recognize(canvasOf(im, 2400, true)); return (r && r.data && r.data.text) || ''; }
+    finally { ocrProg = null; }
+  };
+  window.CASEDESK_PARSE = { letter: parseLetter, accept: parseAcceptance, label: parseLabel, isoDate: isoDate };
   if (location.hostname === 'localhost') window.__cdParse = { letter: parseLetter, accept: parseAcceptance, label: parseLabel };
 
   /* ---------- voice typing ---------- */

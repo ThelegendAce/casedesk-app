@@ -2415,7 +2415,8 @@ function tabDocs(c,body){
   const F=(box,k,l,type,ph,full)=>box.append(fieldEl(l,inp('dc-'+k,type||'text',D[k]||'',v=>setD({[k]:v.trim()||null},l+' updated'),ph),full));
   const area=(id,val,ph,on)=>{const t=el('textarea');t.id=id;t.value=val||'';t.placeholder=ph||'';t.disabled=!canWrite;t.onchange=()=>on(t.value);return t};
   const dl=el('div','box');dl.append(el('h2','','Prepare documents'),el('p','sub','Each button fills your Word format with this case and saves a .docx to finish and print in Word. Dates come from the Details tab.'));
-  const bt=el('div','rowbtns');DOCS.forEach(([k,l])=>{const b=el('button',k==='report'?'primary':'',l);b.type='button';b.onclick=()=>downloadDoc(k,cases[c.id]);bt.append(b)});dl.append(bt);body.append(dl);
+  const bt=el('div','rowbtns');DOCS.forEach(([k,l])=>{const b=el('button',k==='report'?'primary':'',l);b.type='button';b.onclick=()=>ewBeforeDoc(c.id,k);bt.append(b)});dl.append(bt);ewBox(c,body);body.append(dl);
+  if(canWrite&&!ewPrompted.has(c.id)){ewPrompted.add(c.id);setTimeout(()=>{if(openCase===c.id&&sheetTab==='docs'&&!document.getElementById('ewOverlay'))ewPrompt(c.id)},80)}
   if(typeof window.CASEDESK_HAS_FORMATS==='function'){const wb=el('div','banner');wb.hidden=true;dl.append(wb);
     window.CASEDESK_HAS_FORMATS().then(ok=>{if(ok)return;wb.append(el('span','','Your Word formats are not on this device yet. Load CaseDesk_setup.json or CaseDesk_formats.zip once, and the buttons above will work.'));
       if(typeof window.CASEDESK_LOAD_FORMATS==='function'){const lb=el('button','primary','Load formats file');lb.type='button';lb.style.display='block';lb.style.marginTop='8px';lb.onclick=()=>window.CASEDESK_LOAD_FORMATS();wb.append(lb)}
@@ -2466,6 +2467,239 @@ function tabDocs(c,body){
   const rb=el('div','rowbtns');rb.append(ap);b3.append(rb);body.append(b3);
   photoBox(c,body);
 }
+
+/* ---------- Entries for the worksheet and report: type them, speak them, or scan them ---------- */
+const EW_MODES=[['manual','Type'],['audio','Speak'],['ocr','Scan (OCR)']];
+const ewPrompted=new Set();let ewS=null;
+(function(){const st=document.createElement('style');st.textContent=`
+.ew-ov{position:fixed;inset:0;z-index:60;background:rgba(6,18,22,.5);display:flex;align-items:center;justify-content:center;padding:12px}
+.ew{background:var(--panel);color:var(--fg);border-radius:14px;box-shadow:0 18px 50px rgba(0,0,0,.35);width:100%;max-width:560px;max-height:calc(100dvh - 24px);display:flex;flex-direction:column;overflow:hidden}
+.ew-hd{display:flex;align-items:center;gap:10px;padding:14px 16px 10px;border-bottom:1px solid var(--line)}
+.ew-hd h2{margin:0;font-size:16px;flex:1;font-family:var(--f-display)}
+.ew-x{background:none;border:none;font-size:22px;line-height:1;padding:4px 8px;color:var(--muted)}
+.ew-bd{padding:14px 16px;overflow:auto;display:flex;flex-direction:column;gap:12px}
+.ew-seg{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.ew-seg button{padding:9px 6px;font-size:13.5px;border-radius:9px}
+.ew-seg button.on{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.ew-prog{font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:8px}
+.ew-bar{height:5px;border-radius:3px;background:var(--panel-2);overflow:hidden}.ew-bar i{display:block;height:100%;background:var(--accent)}
+.ew-lab{font-size:18px;font-weight:700;margin:0;font-family:var(--f-display)}
+.ew-hint{font-size:12.5px;color:var(--muted);margin:-6px 0 0}
+.ew input,.ew textarea{font-size:16px;padding:10px 12px;width:100%}
+.ew textarea{min-height:86px}
+.ew-mic{display:flex;align-items:center;gap:12px}
+.ew-mic button{width:64px;height:64px;border-radius:50%;font-size:26px;flex:none}
+.ew-mic button.on{background:var(--bad);border-color:var(--bad);color:#fff;animation:ewPulse 1.2s infinite}
+@keyframes ewPulse{50%{box-shadow:0 0 0 10px color-mix(in srgb,var(--bad) 25%,transparent)}}
+.ew-heard{font-size:13.5px;color:var(--muted);min-height:1.3em}
+.ew-sug{border:1.5px solid var(--accent);background:var(--accent-soft);border-radius:9px;padding:8px 10px;display:flex;gap:8px;align-items:center;font-size:13.5px}
+.ew-sug span{flex:1;overflow-wrap:anywhere}
+.ew-lines{display:flex;flex-wrap:wrap;gap:6px;max-height:180px;overflow:auto}
+.ew-lines button{font-size:12.5px;padding:5px 9px;border-radius:7px;text-align:left;max-width:100%;overflow-wrap:anywhere}
+.ew-ft{display:flex;gap:8px;padding:12px 16px;border-top:1px solid var(--line);flex-wrap:wrap}
+.ew-ft .sp{flex:1}
+.ew-modes{display:grid;gap:8px}
+.ew-modes button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:12px 14px;text-align:left;border-radius:10px}
+.ew-modes button b{font-size:15px}.ew-modes button small{color:var(--muted);font-weight:400;font-size:12.5px}
+.ew-modes button.primary small{color:inherit;opacity:.85}
+.ewbox .ew-seg{max-width:420px}
+@media (prefers-reduced-motion:reduce){.ew-mic button.on{animation:none}}`;document.head.appendChild(st)})();
+
+/* every entry the worksheet and report draw on, in the order they appear */
+function ewEntries(c){
+  const out=[];const D=c.docs||{};
+  const docsPatch=(cc,obj)=>({docs:Object.assign({},cc.docs||{},obj)});
+  const T=(key,label,o)=>out.push(Object.assign({key,id:'top|'+key,label,group:'Forwarding letter',type:'text',ocr:'letter',
+    get:cc=>((cc.docs||{})[key])||'',set:(cc,v)=>docsPatch(cc,{[key]:v||null})},o||{}));
+  T('to','Addressed to',{type:'area',hint:'One line per row, e.g. The Head of Branch, CBI, …'});
+  T('memoNo','Forwarding memo no.');T('memoDate','Memo date',{type:'date'});
+  T('rcNo','RC No. / FIR',{get:cc=>((cc.docs||{}).rcNo)||cc.rc||''});T('rcDate','RC / FIR dated',{type:'date'});
+  T('us','U/S (sections)',{hint:'e.g. 61(2) BNS r/w 7 of PC Act 1988'});T('branch','Branch',{hint:'e.g. CBI, ACB, City'});
+  T('diaryNo','Diary no. CFSL');
+  T('messenger','Messenger name (case acceptance)',{ocr:'accept',set:(cc,v)=>{const d=cc.docs||{};return docsPatch(cc,{messenger:v||null,through:(v||'')+(d.beltNo?' - Belt No. '+d.beltNo:'')||null})}});
+  T('beltNo','Belt no.',{ocr:'accept',opt:true,set:(cc,v)=>{const d=cc.docs||{};return docsPatch(cc,{beltNo:v||null,through:(d.messenger||'')+(v?' - Belt No. '+v:'')||null})}});
+  T('certTime','Certificate time (24 h)',{type:'time',opt:true,ocr:null});
+  const M=(key,label,o)=>T(key,label,Object.assign({group:'Sterile media and hash',ocr:'text'},o||{}));
+  M('mediaMark','Media marked in laboratory',{hint:'e.g. PD-DATA-I'});M('mediaKind','Kind of media',{hint:'USB Pen Drive',get:cc=>((cc.docs||{}).mediaKind)||'USB Pen Drive'});
+  M('mediaMake','Media make and model');M('mediaCap','Media capacity',{hint:'e.g. 128GB'});M('mediaSectors','Total sectors',{opt:true,digits:true});
+  M('hash','SHA-256 hash of the media',{digits:true,hint:'64 characters'});M('extraTools','Other tools used',{type:'area',opt:true,hint:'One per line, e.g. HashMyfiles (v2.50)'});
+  ((D.parcels)||[]).forEach((p,pi)=>{
+    const g='Parcel-'+(pi+1);
+    const P=(key,label,o)=>out.push(Object.assign({key,id:'p'+pi+'|'+key,label,group:g,type:'text',ocr:'text',
+      get:cc=>((((cc.docs||{}).parcels||[])[pi])||{})[key]||'',
+      set:(cc,v)=>{const np=JSON.parse(JSON.stringify((cc.docs||{}).parcels||[]));if(!np[pi])return null;np[pi][key]=v||null;return docsPatch(cc,{parcels:np})}},o||{}));
+    P('label','Label on the parcel');P('colour','Colour of the parcel',{hint:'Yellow'});P('container','Container',{hint:'paper envelope'});
+    P('seals','Number of seals',{type:'num'});P('sealText','Seal impression reads',{hint:'e.g. ABC 1XY'});
+    (p.items||[]).forEach((it,ii)=>{
+      const g2=g+' · '+(it.mark||'exhibit '+(ii+1))+' ('+(DTNAME[it.type]||'Exhibit')+')';
+      const X=(key,label,o)=>out.push(Object.assign({key,id:'p'+pi+'i'+ii+'|'+key,label,group:g2,type:'text',ocr:'label',itype:it.type,
+        get:cc=>(((((cc.docs||{}).parcels||[])[pi])||{}).items||[])[ii]&&((cc.docs.parcels[pi].items[ii])[key])||'',
+        set:(cc,v)=>{const np=JSON.parse(JSON.stringify((cc.docs||{}).parcels||[]));if(!np[pi]||!np[pi].items||!np[pi].items[ii])return null;np[pi].items[ii][key]=v||null;return docsPatch(cc,{parcels:np})}},o||{}));
+      X('mark','Marked in laboratory',{ocr:'text',hint:'e.g. M1 or M1/S1'});
+      if(it.type==='sim'){X('parent','Housed in (marking)',{ocr:'text',hint:'e.g. M1'});X('vendor','SIM vendor');X('iccid','ICCID',{digits:true,hint:'19–20 digits, starts with 89'})}
+      else{X('make','Make');X('modelName','Model name',{alias:'model'});
+        if(it.type==='mobile'){X('modelNo','Model no.',{opt:true});X('imei1','IMEI 1',{digits:true});X('imei2','IMEI 2',{digits:true,opt:true});X('locked','Locked / unlocked',{opt:true,ocr:null,hint:'LOCKED or UNLOCKED'})}
+        else X('parent','Housed in (marking)',{opt:true,ocr:'text'});
+        X('serial','Serial no.',{opt:it.type==='mobile'});X('storage','Storage',{opt:true,ocr:'text',hint:'e.g. 256 GB'})}
+      X('extraction','Extraction',{ocr:null,opt:it.type==='sim',hint:'e.g. Full File System'});
+      X('tool','Extraction tool and version',{ocr:'text',opt:it.type==='sim',hint:'e.g. UFED 4PC (Ver.7.77.0.78)'});
+      X('reportTool','Report made with',{ocr:'text',opt:true,hint:'e.g. UFDR using Physical Analyzer (Ver.10.9.0.3029)'})})});
+  return out}
+const ewVal=(e,c)=>String(e.get(c)==null?'':e.get(c)).trim();
+function ewMissing(c){return ewEntries(c).filter(e=>!e.opt&&!ewVal(e,c))}
+
+/* spoken or scanned text into the shape a field needs */
+const EW_MON=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+function ewDate(s){s=String(s||'').toLowerCase().replace(/(\d)(st|nd|rd|th)\b/g,'$1').replace(/[,]/g,' ').trim();let m;
+  const Y=y=>{y=+y;return y<100?2000+y:y};const ok=(y,mo,d)=>mo>=1&&mo<=12&&d>=1&&d<=31?String(Y(y)).padStart(4,'0')+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0'):'';
+  if((m=/^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s)))return ok(m[1],+m[2],+m[3]);
+  if((m=/(\d{1,2})\s*[.\/\- ]\s*(\d{1,2})\s*[.\/\- ]\s*(\d{2,4})/.exec(s)))return ok(m[3],+m[2],+m[1]);
+  if((m=/(\d{1,2})\s+(?:of\s+)?([a-z]{3,})\s+(\d{2,4})/.exec(s))){const mo=EW_MON.indexOf(m[2].slice(0,3))+1;return mo?ok(m[3],mo,+m[1]):''}
+  if((m=/([a-z]{3,})\s+(\d{1,2})\s+(\d{2,4})/.exec(s))){const mo=EW_MON.indexOf(m[1].slice(0,3))+1;return mo?ok(m[3],mo,+m[2]):''}
+  return ''}
+function ewTime(s){s=String(s||'').toLowerCase();const m=/(\d{1,2})(?:[:.\s]+(\d{2}))?\s*(a\.?m|p\.?m|hours|hrs)?/.exec(s);if(!m)return '';let h=+m[1];const mi=+(m[2]||0);
+  if(m[3]&&m[3][0]==='p'&&h<12)h+=12;if(m[3]&&m[3][0]==='a'&&h===12)h=0;return h<24&&mi<60?String(h).padStart(2,'0')+':'+String(mi).padStart(2,'0'):''}
+const NUMWORDS={zero:'0',oh:'0',one:'1',two:'2',three:'3',four:'4',five:'5',six:'6',seven:'7',eight:'8',nine:'9'};
+function ewSpoken(s,e){s=String(s||'').replace(/\s+(?:slash|forward slash|stroke)\s+/gi,'/').replace(/\s+(?:dash|hyphen)\s+/gi,'-')
+    .replace(/\b(?:full stop|period|dot)\b/gi,'.').replace(/\bcomma\b/gi,',').replace(/\bnew line\b/gi,'\n').replace(/\s+([.,])/g,'$1').replace(/[ \t]+/g,' ').trim();
+  if(e.digits){s=s.replace(/\b(zero|oh|one|two|three|four|five|six|seven|eight|nine)\b/gi,w=>NUMWORDS[w.toLowerCase()]).replace(/(?<=[0-9A-Za-z])\s+(?=[0-9A-Za-z])/g,'')}
+  return ewShape(s,e)}
+function ewShape(v,e){v=String(v||'').trim();if(!v)return '';
+  if(e.type==='date')return ewDate(v)||'';
+  if(e.type==='time')return ewTime(v)||'';
+  if(e.type==='num'){const n=(v.match(/\d+/)||[''])[0];if(n)return n;const w=v.toLowerCase().split(/\s+/)[0];const map={one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12};return map[w]?String(map[w]):''}
+  if(e.digits&&/^[\d\s]+$/.test(v))return v.replace(/\s+/g,'');
+  return v}
+
+/* the small question asked when Documents opens */
+function ewPrompt(cid,opts){
+  opts=opts||{};const c=cases[cid];if(!c||!canWrite){if(opts.after)opts.after();return}
+  const miss=ewMissing(c);const noParcels=!((c.docs||{}).parcels||[]).length;
+  if(!miss.length&&!noParcels){if(opts.after)opts.after();return}
+  ewClose();const ov=el('div','ew-ov');ov.id='ewOverlay';const w=el('div','ew');w.setAttribute('role','dialog');w.setAttribute('aria-modal','true');
+  const hd=el('div','ew-hd');hd.append(el('h2','','Entries for the worksheet and report'));const x=el('button','ew-x','×');x.type='button';x.setAttribute('aria-label','Close');x.onclick=ewClose;hd.append(x);
+  const bd=el('div','ew-bd');
+  bd.append(el('p','sub',(miss.length?miss.length+' entr'+(miss.length>1?'ies are':'y is')+' still needed':'Add the parcels and exhibits')+' for '+(opts.doc?DOCS.find(d=>d[0]===opts.doc)[1].toLowerCase():'the worksheet and report')+' of '+(c.cfsl||'this case')+'. How do you want to fill '+(miss.length>1?'them':'it')+'?'));
+  const ms=el('div','ew-modes');
+  [['manual','Type manually','One entry at a time with the keyboard.'],['audio','Speak (audio)','Say each entry; it is written into the field for you to check.'],['ocr','Scan (OCR)','Photograph the forwarding letter, case acceptance or device label; the text found fills the entries.']].forEach(([m,t,s],i)=>{
+    const b=el('button',i===0?'primary':'');b.type='button';b.append(el('b','',t),el('small','',s));b.onclick=()=>ewOpen(cid,m,opts.after);ms.append(b)});
+  bd.append(ms);
+  const ft=el('div','ew-ft');const later=el('button','ghost','Not now');later.type='button';later.onclick=ewClose;ft.append(later,el('span','sp'));
+  if(opts.after){const any=el('button','','Prepare anyway');any.type='button';any.onclick=()=>{ewClose();opts.after()};ft.append(any)}
+  w.append(hd,bd,ft);ov.append(w);ov.onclick=e=>{if(e.target===ov)ewClose()};document.body.append(ov);ms.querySelector('button').focus()}
+function ewClose(){if(ewS&&ewS.rec){try{ewS.rec.abort()}catch(e){}}const o=document.getElementById('ewOverlay');if(o)o.remove();if(ewS){const s=ewS;ewS=null;if(openCase===s.cid&&sheetTab==='docs')renderSheet()}}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElementById('ewOverlay'))ewClose()});
+
+function ewOpen(cid,mode,after){
+  const c=cases[cid];const all=ewEntries(c);
+  ewS={cid,mode,after,fresh:true,pending:null,steps:all.filter(e=>!e.opt&&!ewVal(e,c)).map(e=>e.id),i:0,text:'',heard:'',busy:false,prog:0,err:''};
+  if(!((c.docs||{}).parcels||[]).length)ewS.steps.unshift('__parcels');
+  if(!ewS.steps.length)ewS.steps=all.map(e=>e.id);
+  ewRender()}
+function ewCur(){if(!ewS)return null;const id=ewS.steps[ewS.i];if(id==='__parcels')return {special:'parcels'};return ewEntries(cases[ewS.cid]).find(e=>e.id===id)||null}
+function ewSave(e,v){const cc=cases[ewS.cid];if(!e||e.special)return;const cur=ewVal(e,cc);v=String(v==null?'':v).trim();if(v===cur)return;const patch=e.set(cc,v);if(patch)saveCase(ewS.cid,patch,e.label+' entered ('+(EW_MODES.find(m=>m[0]===ewS.mode)||['',''])[1].toLowerCase()+')')}
+function ewGo(d,skip){if(!ewS)return;if(ewS.rec){try{ewS.rec.abort()}catch(e){}ewS.rec=null}const inpEl=document.getElementById('ewInput');if(d>0&&inpEl&&!skip){ewSave(ewCur(),inpEl.value)}
+  ewS.heard='';ewS.err='';ewS.fresh=true;ewS.pending=null;ewS.i+=d;
+  if(d>0&&ewS.steps[ewS.i-d]==='__parcels'){const c=cases[ewS.cid];const all=ewEntries(c);const rest=all.filter(e=>!e.opt&&!ewVal(e,c)).map(e=>e.id).filter(id=>!ewS.steps.includes(id));ewS.steps=ewS.steps.concat(rest)}
+  if(ewS.i<0)ewS.i=0;ewRender();if(d>0&&ewS&&ewS.mode==='audio'&&ewS.i<ewS.steps.length&&ewCur()&&!ewCur().special)ewListen()}
+
+/* suggestions a scanned page offers for one entry */
+function ewFound(e){if(!ewS||!ewS.text||!e||e.special||!window.CASEDESK_PARSE)return '';const P=window.CASEDESK_PARSE;let f=[];
+  try{if(e.ocr==='letter'||e.ocr==='accept')f=P.letter(ewS.text).concat(P.accept(ewS.text));else if(e.ocr==='label')f=P.label(ewS.text,e.itype)}catch(x){f=[]}
+  const hit=f.find(x=>x.key===e.key||(e.alias&&x.key===e.alias));if(!hit)return '';return ewShape(e.type==='date'?(P.isoDate&&P.isoDate(hit.value))||hit.value:hit.value,e)}
+function ewFillAll(){const c0=cases[ewS.cid];let cc=JSON.parse(JSON.stringify(c0));let n=0;const all=ewEntries(c0);let merged={};
+  all.forEach(e=>{if(ewVal(e,cc))return;const v=ewFound(e);if(!v)return;const p=e.set(cc,v);if(!p)return;cc=Object.assign(cc,p);merged=Object.assign(merged,p);n++});
+  if(!n){toast('Nothing else on this page matches an empty entry');return}
+  saveCase(ewS.cid,merged,n+' entries filled from a scanned page');
+  const c1=cases[ewS.cid];ewS.steps=ewS.steps.filter((id,j)=>{if(j<=ewS.i)return true;const e=ewEntries(c1).find(x=>x.id===id);return !e||!ewVal(e,c1)});
+  toast(n+' entr'+(n>1?'ies':'y')+' filled. Check each one as you go.');ewRender()}
+
+function ewListen(){
+  if(!ewS)return;const SR=window.SpeechRecognition||window.webkitSpeechRecognition;const e=ewCur();if(!e||e.special)return;
+  if(ewS.rec){try{ewS.rec.stop()}catch(x){}return}
+  if(!SR){ewS.err='Speech input is not available here. Tap the field, then the microphone on the keyboard to dictate.';ewRender();const f=document.getElementById('ewInput');if(f)f.focus();return}
+  let fin='';const r=new SR();r.lang='en-IN';r.interimResults=true;r.continuous=false;r.maxAlternatives=1;ewS.rec=r;ewS.heard='Listening…';
+  r.onresult=ev=>{let inter='';for(let i=ev.resultIndex;i<ev.results.length;i++){if(ev.results[i].isFinal)fin+=ev.results[i][0].transcript;else inter+=ev.results[i][0].transcript}
+    if(ewS){ewS.heard=(fin+' '+inter).trim()||'Listening…';const h=document.getElementById('ewHeard');if(h)h.textContent=ewS.heard}};
+  r.onerror=ev=>{const c=ev&&ev.error;if(!ewS||c==='no-speech'||c==='aborted')return;ewS.err=c==='not-allowed'||c==='service-not-allowed'?'Microphone access was refused. Allow it in Settings, or use the microphone on the keyboard.':c==='network'?'Speech input needs internet here. The microphone on the keyboard can dictate offline.':'Speech input stopped ('+c+').'};
+  r.onend=()=>{if(!ewS)return;ewS.rec=null;const e2=ewCur();const v=ewSpoken(fin,e2||{});
+    if(fin&&e2&&!e2.special){const f=document.getElementById('ewInput');if(v){ewS.pending=e2.type==='area'&&f&&f.value.trim()?f.value.replace(/\s+$/,'')+'\n'+v:v}
+      ewS.heard=v?'Heard: '+fin.trim():'Could not turn “'+fin.trim()+'” into a '+(e2.type==='date'?'date. Say it like 12 November 2026.':e2.type==='time'?'time. Say it like 2:30 pm.':'value.')}
+    else if(!fin&&!ewS.err)ewS.heard='Nothing heard. Tap the microphone and speak again.';
+    ewRender()};
+  try{r.start();ewRender()}catch(x){ewS.rec=null;ewS.err='Could not start speech input.';ewRender()}}
+
+async function ewScan(files){
+  if(!ewS||!files.length)return;if(typeof window.CASEDESK_OCR!=='function'){ewS.err='Scanning is not available in this copy of the app.';ewRender();return}
+  ewS.busy=true;ewS.prog=0;ewS.err='';ewRender();
+  try{let t='';for(const f of files){t+=(t?'\n\n':'')+await window.CASEDESK_OCR(f,p=>{if(ewS){ewS.prog=p;const b=document.getElementById('ewScanBar');if(b)b.style.width=Math.round(p*100)+'%'}})}
+    if(ewS){ewS.text=t;ewS.busy=false;if(!t.trim())ewS.err='No text was found. Try a sharper photo, flat and in good light.';ewRender()}}
+  catch(x){if(ewS){ewS.busy=false;ewS.err=(x&&x.message)||'Could not read the photo.';ewRender()}}}
+
+function ewRender(){
+  if(!ewS)return;const c=cases[ewS.cid];if(!c){ewClose();return}
+  let ov=document.getElementById('ewOverlay');const keep=document.getElementById('ewInput');const keepVal=keep&&!ewS.fresh?keep.value:null;ewS.fresh=false;
+  if(!ov){ov=el('div','ew-ov');ov.id='ewOverlay';ov.onclick=e=>{if(e.target===ov)ewClose()};document.body.append(ov)}
+  ov.replaceChildren();const w=el('div','ew');w.setAttribute('role','dialog');w.setAttribute('aria-modal','true');
+  const hd=el('div','ew-hd');hd.append(el('h2','','Entries for the worksheet and report'));const x=el('button','ew-x','×');x.type='button';x.setAttribute('aria-label','Close');x.onclick=ewClose;hd.append(x);
+  const bd=el('div','ew-bd');const ft=el('div','ew-ft');
+  const seg=el('div','ew-seg');EW_MODES.forEach(([m,l])=>{const b=el('button',m===ewS.mode?'on':'',l);b.type='button';b.setAttribute('aria-pressed',String(m===ewS.mode));b.onclick=()=>{if(ewS.rec){try{ewS.rec.abort()}catch(e){}ewS.rec=null}ewS.mode=m;ewS.err='';ewS.heard='';ewRender();if(m==='audio')ewListen()};seg.append(b)});bd.append(seg);
+  const n=ewS.steps.length;
+  if(ewS.i>=n){ // finished
+    const miss=ewMissing(c);bd.append(el('p','ew-lab',miss.length?miss.length+' entr'+(miss.length>1?'ies':'y')+' still empty':'All entries are filled'),
+      el('p','sub',miss.length?'You can fill the rest later in the Documents tab, or go through them again.':'Prepare the documents now, or close this and check the entries in the Documents tab.'));
+    const r=el('div','rowbtns');[['worksheet','Case worksheet'],['report','Examination report']].forEach(([k,l],i)=>{const b=el('button',i?'':'primary',l);b.type='button';b.onclick=()=>{const cid=ewS.cid;ewClose();downloadDoc(k,cases[cid])};r.append(b)});
+    if(miss.length){const a=el('button','','Fill the remaining '+miss.length);a.type='button';a.onclick=()=>ewOpen(ewS.cid,ewS.mode,ewS.after);r.append(a)}
+    bd.append(r);const cl=el('button','ghost','Close');cl.type='button';cl.onclick=ewClose;ft.append(el('span','sp'),cl);
+    w.append(hd,bd,ft);ov.append(w);return}
+  const e=ewCur();
+  const pr=el('div','ew-prog');pr.append(el('span','',(e&&!e.special?e.group:'Parcels and exhibits')),el('span','','Entry '+(ewS.i+1)+' of '+n));
+  const bar=el('div','ew-bar');const bi=el('i');bi.style.width=Math.round(ewS.i/n*100)+'%';bar.append(bi);bd.append(pr,bar);
+  if(!e){ewS.steps.splice(ewS.i,1);ewRender();return}
+  if(e.special==='parcels'){
+    const P=(c.docs||{}).parcels||[];bd.append(el('p','ew-lab','Parcels and exhibits'),el('p','sub',P.length?P.length+' parcel'+(P.length>1?'s':'')+' added. Continue to fill their details.':'The worksheet and report list each parcel and the devices inside it. Add them first.'));
+    const r=el('div','rowbtns');
+    if(exList(c).length){const im=el('button','primary','Import '+exList(c).length+' device'+(exList(c).length>1?'s':'')+' from Exhibits & analysis');im.type='button';im.onclick=()=>{importExhibits(cases[ewS.cid]);setTimeout(ewRender,50)};r.append(im)}
+    const ap=el('button',exList(c).length?'':'primary','+ Add a parcel');ap.type='button';ap.onclick=()=>{const np=JSON.parse(JSON.stringify((cases[ewS.cid].docs||{}).parcels||[]));np.push({colour:'Yellow',container:'paper envelope',items:[{type:'mobile'}]});saveCase(ewS.cid,{docs:Object.assign({},cases[ewS.cid].docs||{},{parcels:np})},'Parcel added');setTimeout(ewRender,50)};r.append(ap);
+    bd.append(r);
+  }else{
+    const lab=el('label','ew-lab',e.label);lab.htmlFor='ewInput';bd.append(lab);if(e.hint)bd.append(el('p','ew-hint',e.hint));
+    let f;if(e.type==='area'){f=el('textarea')}else{f=el('input');f.type=e.type==='date'?'date':e.type==='time'?'time':e.type==='num'?'number':'text';if(e.digits)f.setAttribute('inputmode','text');f.autocomplete='off'}
+    f.id='ewInput';f.value=ewS.pending!=null?ewS.pending:keepVal!=null?keepVal:ewVal(e,c);ewS.pending=null;if(e.hint&&e.type!=='date'&&e.type!=='time')f.placeholder=e.hint;
+    f.onkeydown=ev=>{if(ev.key==='Enter'&&e.type!=='area'){ev.preventDefault();ewGo(1)}};bd.append(f);
+    if(ewS.mode==='audio'){
+      const mw=el('div','ew-mic');const mb=el('button',ewS.rec?'on':'primary',ewS.rec?'■':'🎤');mb.type='button';mb.setAttribute('aria-label',ewS.rec?'Stop listening':'Speak this entry');mb.onclick=ewListen;
+      const hb=el('div','ew-heard');hb.id='ewHeard';hb.textContent=ewS.heard||(e.type==='date'?'Tap and say the date, e.g. “12 November 2026”.':e.digits?'Tap and say the digits one by one.':'Tap and say the '+e.label.toLowerCase()+'.');
+      mw.append(mb,hb);bd.append(mw)}
+    if(ewS.mode==='ocr'){
+      if(e.ocr===null)bd.append(el('p','ew-hint','This entry is not printed on a letter or label. Type or speak it.'));
+      const r=el('div','rowbtns');const pick=(lbl,cap,pri)=>{const i=el('input');i.type='file';i.accept='image/*';i.hidden=true;if(cap)i.setAttribute('capture','environment');else i.multiple=true;
+        i.onchange=()=>{const fs=[...(i.files||[])];i.value='';ewScan(fs)};const b=el('button',pri?'primary':'',lbl);b.type='button';b.disabled=ewS.busy;b.onclick=()=>i.click();r.append(b,i)};
+      pick(e.ocr==='label'?'📷 Photo of the label':e.ocr==='letter'||e.ocr==='accept'?'📷 Photo of the letter':'📷 Take photo',true,true);pick('Choose from gallery',false,false);bd.append(r);
+      if(ewS.busy){const sb=el('div','ew-bar');const si=el('i');si.id='ewScanBar';si.style.width=Math.round(ewS.prog*100)+'%';sb.append(si);bd.append(el('p','ew-hint','Reading the photo…'),sb)}
+      else if(ewS.text){
+        const sug=ewFound(e);if(sug){const s=el('div','ew-sug');s.append(el('span','','Found: '+sug));const u=el('button','primary','Use');u.type='button';u.onclick=()=>{const fi=document.getElementById('ewInput');if(fi)fi.value=sug};s.append(u);bd.append(s)}
+        if(e.ocr==='letter'||e.ocr==='accept'||e.ocr==='label'){const fa=el('button','','Fill every entry this page answers');fa.type='button';fa.onclick=ewFillAll;fa.style.alignSelf='flex-start';bd.append(fa)}
+        const lines=ewS.text.split('\n').map(s=>s.trim()).filter(s=>s.length>1&&s.length<=140).slice(0,60);
+        if(lines.length){bd.append(el('p','ew-hint','Or tap a line from the photo to put it in the field:'));const lw=el('div','ew-lines');lines.forEach(t=>{const b=el('button','',t);b.type='button';b.onclick=()=>{const fi=document.getElementById('ewInput');if(!fi)return;const v=ewShape(t,e)||t;fi.value=e.type==='area'&&fi.value.trim()?fi.value.replace(/\s+$/,'')+'\n'+v:v;fi.focus()};lw.append(b)});bd.append(lw)}}
+      }
+  }
+  if(ewS.err)bd.append(el('div','banner',ewS.err));
+  const bk=el('button','ghost','Back');bk.type='button';bk.disabled=ewS.i===0;bk.onclick=()=>ewGo(-1);
+  const sk=el('button','ghost','Skip');sk.type='button';sk.onclick=()=>ewGo(1,true);
+  const nx=el('button','primary',ewS.i===n-1?'Save and finish':e.special?'Continue':'Save and next');nx.type='button';nx.onclick=()=>ewGo(1);
+  ft.append(bk,el('span','sp'),sk,nx);
+  w.append(hd,bd,ft);ov.append(w);
+  const fi=document.getElementById('ewInput');if(fi&&ewS.mode==='manual'&&!('ontouchstart' in window))fi.focus({preventScroll:true})}
+
+/* the summary box at the top of Documents */
+function ewBox(c,body){
+  const all=ewEntries(c);const need=all.filter(e=>!e.opt);const done=need.filter(e=>ewVal(e,c)).length;const noP=!((c.docs||{}).parcels||[]).length;
+  const b=el('div','box ewbox');b.append(el('h2','','Entries for the worksheet and report'));
+  b.append(el('p','sub',noP?'Add the parcels and exhibits, then fill the entries. Choose how:':done===need.length?'All '+need.length+' needed entries are filled. Go through them again with:':done+' of '+need.length+' needed entries filled. Fill the rest with:'));
+  const bar=el('div','ew-bar');const bi=el('i');bi.style.width=(need.length?Math.round(done/need.length*100):0)+'%';bar.append(bi);b.append(bar);
+  const seg=el('div','ew-seg');EW_MODES.forEach(([m,l],i)=>{const bt=el('button',i===0?'primary':'',l);bt.type='button';bt.disabled=!canWrite;bt.onclick=()=>ewOpen(c.id,m);seg.append(bt)});b.append(seg);body.append(b)}
+function ewBeforeDoc(cid,k){if(k!=='worksheet'&&k!=='report'){downloadDoc(k,cases[cid]);return}ewPrompt(cid,{doc:k,after:()=>downloadDoc(k,cases[cid])})}
 
 /* ---------- connect ---------- */
 (async()=>{
