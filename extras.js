@@ -160,6 +160,49 @@
     }
     return c;
   }
+  /* Cleans a phone photo for reading: even lighting, stronger contrast, and either a clean black-on-white
+     version (adaptive threshold, handles shadows and folds) or a contrast-stretched grey version. */
+  function enhance(im, mode) {
+    var w = im.naturalWidth || im.width, h = im.naturalHeight || im.height, L = Math.max(w, h);
+    var s = L > 2800 ? 2800 / L : (L < 1800 ? 1800 / L : 1);
+    var c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * s)); c.height = Math.max(1, Math.round(h * s));
+    var g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+    g.drawImage(im, 0, 0, c.width, c.height);
+    var W = c.width, H = c.height, n = W * H, d = g.getImageData(0, 0, W, H), p = d.data, Y = new Uint8ClampedArray(n), hist = new Uint32Array(256), i, j;
+    for (i = 0, j = 0; j < n; i += 4, j++) { var y = (0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2]) | 0; Y[j] = y; hist[y]++; }
+    var lo = 0, hi = 255, acc = 0;
+    while (lo < 254 && (acc += hist[lo]) < n * 0.01) lo++;
+    acc = 0; while (hi > 1 && (acc += hist[hi]) < n * 0.01) hi--;
+    if (hi - lo < 16) { lo = 0; hi = 255; }
+    var k = 255 / (hi - lo);
+    for (j = 0; j < n; j++) Y[j] = (Y[j] - lo) * k;
+    if (mode === 'bin') {
+      var I = new Uint32Array(n), S2 = Math.max(16, (Math.min(W, H) / 10) | 0) >> 1, T = 0.12, row, x, yy;
+      for (yy = 0; yy < H; yy++) { row = 0; for (x = 0; x < W; x++) { row += Y[yy * W + x]; I[yy * W + x] = row + (yy ? I[(yy - 1) * W + x] : 0); } }
+      var out = new Uint8ClampedArray(n);
+      for (yy = 0; yy < H; yy++) {
+        var y1 = Math.max(0, yy - S2), y2 = Math.min(H - 1, yy + S2);
+        for (x = 0; x < W; x++) {
+          var x1 = Math.max(0, x - S2), x2 = Math.min(W - 1, x + S2), cnt = (x2 - x1 + 1) * (y2 - y1 + 1);
+          var sum = I[y2 * W + x2] - (x1 ? I[y2 * W + x1 - 1] : 0) - (y1 ? I[(y1 - 1) * W + x2] : 0) + (x1 && y1 ? I[(y1 - 1) * W + x1 - 1] : 0);
+          out[yy * W + x] = Y[yy * W + x] * cnt <= sum * (1 - T) ? 0 : 255;
+        }
+      }
+      Y = out;
+    }
+    for (i = 0, j = 0; j < n; i += 4, j++) { p[i] = p[i + 1] = p[i + 2] = Y[j]; p[i + 3] = 255; }
+    g.putImageData(d, 0, 0);
+    return c;
+  }
+  /* Reads with the cleaned black-on-white version first; if Tesseract is unsure, reads the grey version too and keeps the better one. */
+  async function recognizeBest(w, im, kind) {
+    try { await w.setParameters({ tessedit_pageseg_mode: kind === 'label' ? '11' : '3', preserve_interword_spaces: '1', user_defined_dpi: '300' }); } catch (e) {}
+    var score = function (r) { var t = (r && r.data && r.data.text) || '', n = (t.match(/[A-Za-z0-9]/g) || []).length; return { t: t, n: n, s: n * (((r && r.data && r.data.confidence) || 0) / 100) }; };
+    var a = score(await w.recognize(enhance(im, 'bin')));
+    if (a.n >= 40 && a.s / Math.max(1, a.n) >= 0.75) return a.t;
+    var b = score(await w.recognize(enhance(im, 'grey')));
+    return b.s > a.s ? b.t : a.t;
+  }
   function toJpeg(c) { return new Promise(function (r) { c.toBlob(function (b) { r(b); }, 'image/jpeg', 0.78); }); }
 
   /* kind: 'letter' | 'accept' | 'label' | 'photo' (keep only) */
@@ -173,7 +216,7 @@
         st.progress = 0; redraw(owner);
         var im = await loadImage(files[i]);
         await savePhoto(owner, kind, await toJpeg(canvasOf(im, 1800, false)));
-        if (w) { readingFor = owner; var r = await w.recognize(canvasOf(im, 2400, true)); text += (text ? '\n\n' : '') + r.data.text; }
+        if (w) { readingFor = owner; text += (text ? '\n\n' : '') + await recognizeBest(w, im, kind); }
       }
       readingFor = null;
       if (kind === 'photo') { S[owner] = null; note('Photo kept with this case'); }
@@ -380,10 +423,10 @@
     window.CASEDESK_SCAN = renderLetter;
     window.CASEDESK_LABELSCAN = renderLabel;
   }
-  /* plain text from one photo, for the entries wizard in Documents */
-  if (window.Tesseract) window.CASEDESK_OCR = async function (file, onProgress) {
+  /* plain text from one photo, for the entry windows (case details and documents) */
+  if (window.Tesseract) window.CASEDESK_OCR = async function (file, onProgress, kind) {
     var w = await getWorker(); ocrProg = onProgress || null;
-    try { var im = await loadImage(file); var r = await w.recognize(canvasOf(im, 2400, true)); return (r && r.data && r.data.text) || ''; }
+    try { var im = await loadImage(file); return await recognizeBest(w, im, kind || 'letter'); }
     finally { ocrProg = null; }
   };
   window.CASEDESK_PARSE = { letter: parseLetter, accept: parseAcceptance, label: parseLabel, isoDate: isoDate };

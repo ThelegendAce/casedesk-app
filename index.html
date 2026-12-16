@@ -1331,7 +1331,8 @@ function renderBoard(){
 }
 
 /* ---------- sheet (case detail) ---------- */
-function openSheet(id,tab){if(openCase!==id){sheetTab='check';confirmDel=null}if(tab)sheetTab=tab;openCase=id;renderSheet();$('#scrim').hidden=false;$('#sheet').hidden=false;setTimeout(()=>{const f=$('#sheet .sh button');f&&f.focus()},0)}
+function openSheet(id,tab){if(openCase!==id){sheetTab='check';confirmDel=null}if(tab)sheetTab=tab;openCase=id;renderSheet();$('#scrim').hidden=false;$('#sheet').hidden=false;setTimeout(()=>{const f=$('#sheet .sh button');f&&f.focus()},0);
+  if(cases[id]&&cases[id].letterPending&&canWrite)setTimeout(()=>{if(openCase===id&&!document.getElementById('ewOverlay'))ewPrompt(id,{set:'letter',mandatory:true})},90)}
 function closeSheet(){flushField();openCase=null;$('#sheet').dataset.item='';if(typeof renderSceneSheet==='function')renderSceneSheet.draft=null;$('#scrim').hidden=true;$('#sheet').hidden=true}
 $('#scrim').onclick=closeSheet;document.addEventListener('keydown',e=>{if(e.key==='Escape'&&openCase)closeSheet()});
 let sheetTab='check';const openEx=new Set();let confirmDel=null;
@@ -1677,7 +1678,7 @@ function renderNew(){
     try{await db.doc('cases/'+id).set(data);cases[id]=Object.assign({id},data);logAct(id,'New case registered');toast('Case added');openSheet(id);renderAll()}catch(err){handleErr(err)}};
   body.append(f);sh.append(head,body);
 }
-$('#btnAdd').onclick=()=>{openCase='__new';renderNew();$('#scrim').hidden=false;$('#sheet').hidden=false;setTimeout(()=>$('#n-cfsl')?.focus(),0)};
+$('#btnAdd').onclick=()=>ncPrompt();
 
 /* ---------- reminders ---------- */
 function remLine(id,r,compact){
@@ -2164,7 +2165,7 @@ route();renderAll();
 
 /* ---------- case documents: fill the Word formats (report, worksheet, forwarding, notesheet, 63 BSA) ---------- */
 const WNS='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-const DOCS=[['report','Examination report'],['worksheet','Case worksheet'],['forwarding','Forwarding letter'],['notesheet','TR notesheet'],['bsa63','63 BSA certificate']];
+const DOCS=[['checklist','Case flow checklist'],['report','Examination report'],['worksheet','Case worksheet'],['forwarding','Forwarding letter'],['notesheet','TR notesheet'],['bsa63','63 BSA certificate']];
 const DTYPES=[['mobile','Mobile phone'],['sim','SIM card'],['mc','Memory card'],['pd','Pen drive'],['hdd','Hard disk'],['laptop','Laptop'],['other','Other']];
 const DTNAME={mobile:'Mobile Phone',sim:'SIM Card',mc:'Memory Card',pd:'Pen Drive',hdd:'Hard Disk',laptop:'Laptop',other:'Exhibit'};
 const NUMW=['Zero','One','Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten','Eleven','Twelve','Thirteen','Fourteen','Fifteen','Sixteen','Seventeen','Eighteen','Nineteen','Twenty'];
@@ -2384,7 +2385,7 @@ async function buildDoc(name,c){
   return zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',compression:'DEFLATE'})}
 async function downloadDoc(name,c){
   if(typeof JSZip==='undefined'){toast('Word export could not load');return}
-  try{const b=await buildDoc(name,c);const label=DOCS.find(d=>d[0]===name)[1].replace(/\s+/g,'_');await saveFile((c.cfsl||'case').replace(/[^A-Za-z0-9]+/g,'-')+'_'+label+'.docx',b);logAct(c.id,'Document prepared: '+DOCS.find(d=>d[0]===name)[1])}
+  try{const b=name==='checklist'?await buildChecklist(c):await buildDoc(name,c);const label=DOCS.find(d=>d[0]===name)[1].replace(/\s+/g,'_');await saveFile((c.cfsl||'case').replace(/[^A-Za-z0-9]+/g,'-')+'_'+label+'.docx',b);logAct(c.id,'Document prepared: '+DOCS.find(d=>d[0]===name)[1])}
   catch(e){toast(e&&e.message==='formats'?'Your Word formats are not on this device yet. Use Restore to load CaseDesk_setup.json.':'Could not prepare the document')}}
 window.CASEDESK_REFRESH=()=>{syncOfficers();renderAll();if(openCase)renderSheet();};
 
@@ -2415,8 +2416,8 @@ function tabDocs(c,body){
   const F=(box,k,l,type,ph,full)=>box.append(fieldEl(l,inp('dc-'+k,type||'text',D[k]||'',v=>setD({[k]:v.trim()||null},l+' updated'),ph),full));
   const area=(id,val,ph,on)=>{const t=el('textarea');t.id=id;t.value=val||'';t.placeholder=ph||'';t.disabled=!canWrite;t.onchange=()=>on(t.value);return t};
   const dl=el('div','box');dl.append(el('h2','','Prepare documents'),el('p','sub','Each button fills your Word format with this case and saves a .docx to finish and print in Word. Dates come from the Details tab.'));
-  const bt=el('div','rowbtns');DOCS.forEach(([k,l])=>{const b=el('button',k==='report'?'primary':'',l);b.type='button';b.onclick=()=>ewBeforeDoc(c.id,k);bt.append(b)});dl.append(bt);ewBox(c,body);body.append(dl);
-  if(canWrite&&!ewPrompted.has(c.id)){ewPrompted.add(c.id);setTimeout(()=>{if(openCase===c.id&&sheetTab==='docs'&&!document.getElementById('ewOverlay'))ewPrompt(c.id)},80)}
+  const bt=el('div','rowbtns');DOCS.forEach(([k,l])=>{const b=el('button',k==='report'?'primary':'',l);b.type='button';b.onclick=()=>ewBeforeDoc(c.id,k);bt.append(b)});dl.append(bt);cdBox(c,body);ewBox(c,body);body.append(dl);
+  if(canWrite&&!cases[c.id].letterPending&&!ewPrompted.has(c.id)){ewPrompted.add(c.id);setTimeout(()=>{if(openCase===c.id&&sheetTab==='docs'&&!document.getElementById('ewOverlay'))ewPrompt(c.id)},80)}
   if(typeof window.CASEDESK_HAS_FORMATS==='function'){const wb=el('div','banner');wb.hidden=true;dl.append(wb);
     window.CASEDESK_HAS_FORMATS().then(ok=>{if(ok)return;wb.append(el('span','','Your Word formats are not on this device yet. Load CaseDesk_setup.json or CaseDesk_formats.zip once, and the buttons above will work.'));
       if(typeof window.CASEDESK_LOAD_FORMATS==='function'){const lb=el('button','primary','Load formats file');lb.type='button';lb.style.display='block';lb.style.marginTop='8px';lb.onclick=()=>window.CASEDESK_LOAD_FORMATS();wb.append(lb)}
@@ -2506,7 +2507,27 @@ const ewPrompted=new Set();let ewS=null;
 @media (prefers-reduced-motion:reduce){.ew-mic button.on{animation:none}}`;document.head.appendChild(st)})();
 
 /* every entry the worksheet and report draw on, in the order they appear */
-function ewEntries(c){
+function ewLetter(c){
+  const out=[];const docsPatch=(cc,obj)=>({docs:Object.assign({},cc.docs||{},obj)});
+  const L=(key,label,o)=>out.push(Object.assign({key,id:'L|'+key,label,group:'Forwarding letter',type:'text',ocr:'letter',
+    get:cc=>((cc.docs||{})[key])||'',set:(cc,v)=>docsPatch(cc,{[key]:v||null})},o||{}));
+  L('memoNo','Forwarding memo no.');L('memoDate','Memo date',{type:'date'});
+  L('to','Addressed to',{type:'area',hint:'One line per row, e.g. The Director, CFSL, New Delhi'});
+  L('rcNo','RC No. / FIR',{get:cc=>((cc.docs||{}).rcNo)||cc.rc||'',set:(cc,v)=>Object.assign({rc:v||''},docsPatch(cc,{rcNo:v||null}))});
+  L('rcDate','RC / FIR dated',{type:'date'});
+  L('us','U/S (sections)',{hint:'e.g. 61(2) BNS r/w 7 of PC Act 1988'});
+  L('branch','Branch',{hint:'e.g. CBI, ACB, New Delhi'});
+  L('diaryNo','Diary no. CFSL');
+  L('received','Date of receipt in CFSL',{type:'date',ocr:'text',get:cc=>cc.received||'',set:(cc,v)=>({received:v||cc.received||null})});
+  L('parcels','Number of parcels',{type:'num',ocr:'text',get:cc=>cc.parcels==null?'':String(cc.parcels),set:(cc,v)=>({parcels:v===''?null:Number(v)})});
+  L('exhibits','Exhibits',{ocr:'text',hint:'e.g. 10+3 (devices + SIM cards)',get:cc=>cc.exhibits||'',set:(cc,v)=>({exhibits:v||null})});
+  L('messenger','Messenger name (case acceptance)',{ocr:'accept',set:(cc,v)=>{const d=cc.docs||{};return docsPatch(cc,{messenger:v||null,through:(v||'')+(d.beltNo?' - Belt No. '+d.beltNo:'')||null})}});
+  L('beltNo','Belt no.',{ocr:'accept',opt:true,set:(cc,v)=>{const d=cc.docs||{};return docsPatch(cc,{beltNo:v||null,through:(d.messenger||'')+(v?' - Belt No. '+v:'')||null})}});
+  L('officer','Reporting officer',{type:'select',ocr:null,options:()=>OFFICERS,get:cc=>cc.officer||'',set:(cc,v)=>({officer:v||null})});
+  L('priority','Priority',{type:'select',ocr:null,opt:true,options:()=>[['normal','Normal'],['high','High']],get:cc=>cc.priority||'normal',set:(cc,v)=>({priority:v||'normal'})});
+  return out}
+function ewEntries(c,set){
+  if(set==='letter')return ewLetter(c);
   const out=[];const D=c.docs||{};
   const docsPatch=(cc,obj)=>({docs:Object.assign({},cc.docs||{},obj)});
   const T=(key,label,o)=>out.push(Object.assign({key,id:'top|'+key,label,group:'Forwarding letter',type:'text',ocr:'letter',
@@ -2521,7 +2542,7 @@ function ewEntries(c){
   T('certTime','Certificate time (24 h)',{type:'time',opt:true,ocr:null});
   const M=(key,label,o)=>T(key,label,Object.assign({group:'Sterile media and hash',ocr:'text'},o||{}));
   M('mediaMark','Media marked in laboratory',{hint:'e.g. PD-DATA-I'});M('mediaKind','Kind of media',{hint:'USB Pen Drive',get:cc=>((cc.docs||{}).mediaKind)||'USB Pen Drive'});
-  M('mediaMake','Media make and model');M('mediaCap','Media capacity',{hint:'e.g. 128GB'});M('mediaSectors','Total sectors',{opt:true,digits:true});
+  M('mediaMake','Media make and model');M('mediaCap','Media capacity',{hint:'e.g. 128GB'});M('mediaSectors','Total sectors',{opt:true,digits:true,numeric:true});
   M('hash','SHA-256 hash of the media',{digits:true,hint:'64 characters'});M('extraTools','Other tools used',{type:'area',opt:true,hint:'One per line, e.g. HashMyfiles (v2.50)'});
   ((D.parcels)||[]).forEach((p,pi)=>{
     const g='Parcel-'+(pi+1);
@@ -2536,9 +2557,9 @@ function ewEntries(c){
         get:cc=>(((((cc.docs||{}).parcels||[])[pi])||{}).items||[])[ii]&&((cc.docs.parcels[pi].items[ii])[key])||'',
         set:(cc,v)=>{const np=JSON.parse(JSON.stringify((cc.docs||{}).parcels||[]));if(!np[pi]||!np[pi].items||!np[pi].items[ii])return null;np[pi].items[ii][key]=v||null;return docsPatch(cc,{parcels:np})}},o||{}));
       X('mark','Marked in laboratory',{ocr:'text',hint:'e.g. M1 or M1/S1'});
-      if(it.type==='sim'){X('parent','Housed in (marking)',{ocr:'text',hint:'e.g. M1'});X('vendor','SIM vendor');X('iccid','ICCID',{digits:true,hint:'19–20 digits, starts with 89'})}
+      if(it.type==='sim'){X('parent','Housed in (marking)',{ocr:'text',hint:'e.g. M1'});X('vendor','SIM vendor');X('iccid','ICCID',{digits:true,numeric:true,hint:'19–20 digits, starts with 89'})}
       else{X('make','Make');X('modelName','Model name',{alias:'model'});
-        if(it.type==='mobile'){X('modelNo','Model no.',{opt:true});X('imei1','IMEI 1',{digits:true});X('imei2','IMEI 2',{digits:true,opt:true});X('locked','Locked / unlocked',{opt:true,ocr:null,hint:'LOCKED or UNLOCKED'})}
+        if(it.type==='mobile'){X('modelNo','Model no.',{opt:true});X('imei1','IMEI 1',{digits:true,numeric:true});X('imei2','IMEI 2',{digits:true,numeric:true,opt:true});X('locked','Locked / unlocked',{opt:true,ocr:null,hint:'LOCKED or UNLOCKED'})}
         else X('parent','Housed in (marking)',{opt:true,ocr:'text'});
         X('serial','Serial no.',{opt:it.type==='mobile'});X('storage','Storage',{opt:true,ocr:'text',hint:'e.g. 256 GB'})}
       X('extraction','Extraction',{ocr:null,opt:it.type==='sim',hint:'e.g. Full File System'});
@@ -2546,7 +2567,7 @@ function ewEntries(c){
       X('reportTool','Report made with',{ocr:'text',opt:true,hint:'e.g. UFDR using Physical Analyzer (Ver.10.9.0.3029)'})})});
   return out}
 const ewVal=(e,c)=>String(e.get(c)==null?'':e.get(c)).trim();
-function ewMissing(c){return ewEntries(c).filter(e=>!e.opt&&!ewVal(e,c))}
+function ewMissing(c,set){return ewEntries(c,set).filter(e=>!e.opt&&!ewVal(e,c))}
 
 /* spoken or scanned text into the shape a field needs */
 const EW_MON=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
@@ -2565,53 +2586,58 @@ function ewSpoken(s,e){s=String(s||'').replace(/\s+(?:slash|forward slash|stroke
   if(e.digits){s=s.replace(/\b(zero|oh|one|two|three|four|five|six|seven|eight|nine)\b/gi,w=>NUMWORDS[w.toLowerCase()]).replace(/(?<=[0-9A-Za-z])\s+(?=[0-9A-Za-z])/g,'')}
   return ewShape(s,e)}
 function ewShape(v,e){v=String(v||'').trim();if(!v)return '';
+  if(e.type==='select'){const lv=v.toLowerCase();const hit=(e.options?e.options():[]).find(([k,l])=>lv.includes(String(l).toLowerCase().replace(/^(dr|sh|smt|shri)\.?\s*/,''))||lv===String(k).toLowerCase());return hit?hit[0]:''}
   if(e.type==='date')return ewDate(v)||'';
   if(e.type==='time')return ewTime(v)||'';
   if(e.type==='num'){const n=(v.match(/\d+/)||[''])[0];if(n)return n;const w=v.toLowerCase().split(/\s+/)[0];const map={one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12};return map[w]?String(map[w]):''}
+  if(e.numeric){const t=v.replace(/\s+/g,'');const dg=(t.match(/\d/g)||[]).length;if(dg>=t.length*0.6)return t.replace(/[Oo]/g,'0').replace(/[Il|!i]/g,'1').replace(/[Ss]/g,'5').replace(/B/g,'8').replace(/Z/g,'2').replace(/[^0-9]/g,'')}
   if(e.digits&&/^[\d\s]+$/.test(v))return v.replace(/\s+/g,'');
   return v}
 
 /* the small question asked when Documents opens */
 function ewPrompt(cid,opts){
   opts=opts||{};const c=cases[cid];if(!c||!canWrite){if(opts.after)opts.after();return}
-  const miss=ewMissing(c);const noParcels=!((c.docs||{}).parcels||[]).length;
-  if(!miss.length&&!noParcels){if(opts.after)opts.after();return}
+  const set=opts.set||'';const miss=ewMissing(c,set);const noParcels=set?false:!((c.docs||{}).parcels||[]).length;
+  if(!miss.length&&!noParcels){if(set==='letter'&&c.letterPending)saveCase(cid,{letterPending:null},'Forwarding letter details complete');if(opts.after)opts.after();return}
   ewClose();const ov=el('div','ew-ov');ov.id='ewOverlay';const w=el('div','ew');w.setAttribute('role','dialog');w.setAttribute('aria-modal','true');
-  const hd=el('div','ew-hd');hd.append(el('h2','','Entries for the worksheet and report'));const x=el('button','ew-x','×');x.type='button';x.setAttribute('aria-label','Close');x.onclick=ewClose;hd.append(x);
+  const hd=el('div','ew-hd');hd.append(el('h2','',set==='letter'?'Details from the forwarding letter':'Entries for the worksheet and report'));if(!opts.mandatory){const x=el('button','ew-x','×');x.type='button';x.setAttribute('aria-label','Close');x.onclick=ewClose;hd.append(x)}
   const bd=el('div','ew-bd');
-  bd.append(el('p','sub',(miss.length?miss.length+' entr'+(miss.length>1?'ies are':'y is')+' still needed':'Add the parcels and exhibits')+' for '+(opts.doc?DOCS.find(d=>d[0]===opts.doc)[1].toLowerCase():'the worksheet and report')+' of '+(c.cfsl||'this case')+'. How do you want to fill '+(miss.length>1?'them':'it')+'?'));
+  if(set==='letter')bd.append(el('p','sub',(opts.mandatory?'Required before you continue: ':'')+'enter the '+miss.length+' detail'+(miss.length>1?'s':'')+' from the forwarding letter of '+(c.cfsl||'this case')+'. They fill the worksheet, report, checklist and other documents. How do you want to enter them?'));
+  else bd.append(el('p','sub',(miss.length?miss.length+' entr'+(miss.length>1?'ies are':'y is')+' still needed':'Add the parcels and exhibits')+' for '+(opts.doc?DOCS.find(d=>d[0]===opts.doc)[1].toLowerCase():'the worksheet and report')+' of '+(c.cfsl||'this case')+'. How do you want to fill '+(miss.length>1?'them':'it')+'?'));
   const ms=el('div','ew-modes');
   [['manual','Type manually','One entry at a time with the keyboard.'],['audio','Speak (audio)','Say each entry; it is written into the field for you to check.'],['ocr','Scan (OCR)','Photograph the forwarding letter, case acceptance or device label; the text found fills the entries.']].forEach(([m,t,s],i)=>{
-    const b=el('button',i===0?'primary':'');b.type='button';b.append(el('b','',t),el('small','',s));b.onclick=()=>ewOpen(cid,m,opts.after);ms.append(b)});
+    const b=el('button',i===0?'primary':'');b.type='button';b.append(el('b','',t),el('small','',s));b.onclick=()=>ewOpen(cid,m,opts.after,{set,mandatory:opts.mandatory});ms.append(b)});
   bd.append(ms);
-  const ft=el('div','ew-ft');const later=el('button','ghost','Not now');later.type='button';later.onclick=ewClose;ft.append(later,el('span','sp'));
+  const ft=el('div','ew-ft');if(!opts.mandatory){const later=el('button','ghost','Not now');later.type='button';later.onclick=ewClose;ft.append(later)}ft.append(el('span','sp'));
   if(opts.after){const any=el('button','','Prepare anyway');any.type='button';any.onclick=()=>{ewClose();opts.after()};ft.append(any)}
-  w.append(hd,bd,ft);ov.append(w);ov.onclick=e=>{if(e.target===ov)ewClose()};document.body.append(ov);ms.querySelector('button').focus()}
+  w.append(hd,bd,ft);ov.append(w);if(!opts.mandatory)ov.onclick=e=>{if(e.target===ov)ewClose()};ov.dataset.mandatory=opts.mandatory?'1':'';document.body.append(ov);ms.querySelector('button').focus()}
 function ewClose(){if(ewS&&ewS.rec){try{ewS.rec.abort()}catch(e){}}const o=document.getElementById('ewOverlay');if(o)o.remove();if(ewS){const s=ewS;ewS=null;if(openCase===s.cid&&sheetTab==='docs')renderSheet()}}
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElementById('ewOverlay'))ewClose()});
+document.addEventListener('keydown',e=>{const o=document.getElementById('ewOverlay');if(e.key==='Escape'&&o&&!o.dataset.mandatory&&!(ewS&&ewS.mandatory))ewClose()});
 
-function ewOpen(cid,mode,after){
-  const c=cases[cid];const all=ewEntries(c);
-  ewS={cid,mode,after,fresh:true,pending:null,steps:all.filter(e=>!e.opt&&!ewVal(e,c)).map(e=>e.id),i:0,text:'',heard:'',busy:false,prog:0,err:''};
-  if(!((c.docs||{}).parcels||[]).length)ewS.steps.unshift('__parcels');
+function ewOpen(cid,mode,after,o){
+  o=o||{};const c=cases[cid];const set=o.set||'';const all=ewEntries(c,set);
+  ewS={cid,mode,after,set,mandatory:!!o.mandatory,fresh:true,pending:null,steps:all.filter(e=>(set==='letter'&&o.all)?true:(!e.opt&&!ewVal(e,c))).map(e=>e.id),i:0,text:'',heard:'',busy:false,prog:0,err:''};
+  if(set==='letter'&&!o.all){all.filter(e=>e.opt&&!ewVal(e,c)).forEach(e=>ewS.steps.push(e.id))}
+  if(!set&&!((c.docs||{}).parcels||[]).length)ewS.steps.unshift('__parcels');
   if(!ewS.steps.length)ewS.steps=all.map(e=>e.id);
   ewRender()}
-function ewCur(){if(!ewS)return null;const id=ewS.steps[ewS.i];if(id==='__parcels')return {special:'parcels'};return ewEntries(cases[ewS.cid]).find(e=>e.id===id)||null}
+function ewCur(){if(!ewS)return null;const id=ewS.steps[ewS.i];if(id==='__parcels')return {special:'parcels'};return ewEntries(cases[ewS.cid],ewS.set).find(e=>e.id===id)||null}
 function ewSave(e,v){const cc=cases[ewS.cid];if(!e||e.special)return;const cur=ewVal(e,cc);v=String(v==null?'':v).trim();if(v===cur)return;const patch=e.set(cc,v);if(patch)saveCase(ewS.cid,patch,e.label+' entered ('+(EW_MODES.find(m=>m[0]===ewS.mode)||['',''])[1].toLowerCase()+')')}
-function ewGo(d,skip){if(!ewS)return;if(ewS.rec){try{ewS.rec.abort()}catch(e){}ewS.rec=null}const inpEl=document.getElementById('ewInput');if(d>0&&inpEl&&!skip){ewSave(ewCur(),inpEl.value)}
+function ewGo(d,skip){if(!ewS)return;
+  if(d>0&&!skip&&ewS.mandatory){const e0=ewCur();const f0=document.getElementById('ewInput');if(e0&&!e0.special&&!e0.opt&&f0&&!String(f0.value).trim()){ewS.err='This detail is required. Type it, speak it or scan the letter.';ewRender();return}}if(ewS.rec){try{ewS.rec.abort()}catch(e){}ewS.rec=null}const inpEl=document.getElementById('ewInput');if(d>0&&inpEl&&!skip){ewSave(ewCur(),inpEl.value)}
   ewS.heard='';ewS.err='';ewS.fresh=true;ewS.pending=null;ewS.i+=d;
-  if(d>0&&ewS.steps[ewS.i-d]==='__parcels'){const c=cases[ewS.cid];const all=ewEntries(c);const rest=all.filter(e=>!e.opt&&!ewVal(e,c)).map(e=>e.id).filter(id=>!ewS.steps.includes(id));ewS.steps=ewS.steps.concat(rest)}
+  if(d>0&&ewS.steps[ewS.i-d]==='__parcels'){const c=cases[ewS.cid];const all=ewEntries(c,ewS.set);const rest=all.filter(e=>!e.opt&&!ewVal(e,c)).map(e=>e.id).filter(id=>!ewS.steps.includes(id));ewS.steps=ewS.steps.concat(rest)}
   if(ewS.i<0)ewS.i=0;ewRender();if(d>0&&ewS&&ewS.mode==='audio'&&ewS.i<ewS.steps.length&&ewCur()&&!ewCur().special)ewListen()}
 
 /* suggestions a scanned page offers for one entry */
 function ewFound(e){if(!ewS||!ewS.text||!e||e.special||!window.CASEDESK_PARSE)return '';const P=window.CASEDESK_PARSE;let f=[];
   try{if(e.ocr==='letter'||e.ocr==='accept')f=P.letter(ewS.text).concat(P.accept(ewS.text));else if(e.ocr==='label')f=P.label(ewS.text,e.itype)}catch(x){f=[]}
   const hit=f.find(x=>x.key===e.key||(e.alias&&x.key===e.alias));if(!hit)return '';return ewShape(e.type==='date'?(P.isoDate&&P.isoDate(hit.value))||hit.value:hit.value,e)}
-function ewFillAll(){const c0=cases[ewS.cid];let cc=JSON.parse(JSON.stringify(c0));let n=0;const all=ewEntries(c0);let merged={};
+function ewFillAll(){const c0=cases[ewS.cid];let cc=JSON.parse(JSON.stringify(c0));let n=0;const all=ewEntries(c0,ewS.set);let merged={};
   all.forEach(e=>{if(ewVal(e,cc))return;const v=ewFound(e);if(!v)return;const p=e.set(cc,v);if(!p)return;cc=Object.assign(cc,p);merged=Object.assign(merged,p);n++});
   if(!n){toast('Nothing else on this page matches an empty entry');return}
   saveCase(ewS.cid,merged,n+' entries filled from a scanned page');
-  const c1=cases[ewS.cid];ewS.steps=ewS.steps.filter((id,j)=>{if(j<=ewS.i)return true;const e=ewEntries(c1).find(x=>x.id===id);return !e||!ewVal(e,c1)});
+  const c1=cases[ewS.cid];ewS.steps=ewS.steps.filter((id,j)=>{if(j<=ewS.i)return true;const e=ewEntries(c1,ewS.set).find(x=>x.id===id);return !e||!ewVal(e,c1)});
   toast(n+' entr'+(n>1?'ies':'y')+' filled. Check each one as you go.');ewRender()}
 
 function ewListen(){
@@ -2632,21 +2658,30 @@ function ewListen(){
 async function ewScan(files){
   if(!ewS||!files.length)return;if(typeof window.CASEDESK_OCR!=='function'){ewS.err='Scanning is not available in this copy of the app.';ewRender();return}
   ewS.busy=true;ewS.prog=0;ewS.err='';ewRender();
-  try{let t='';for(const f of files){t+=(t?'\n\n':'')+await window.CASEDESK_OCR(f,p=>{if(ewS){ewS.prog=p;const b=document.getElementById('ewScanBar');if(b)b.style.width=Math.round(p*100)+'%'}})}
+  try{let t='';for(const f of files){const kind=(ewCur()&&ewCur().ocr==='label')?'label':'letter';t+=(t?'\n\n':'')+await window.CASEDESK_OCR(f,p=>{if(ewS){ewS.prog=p;const b=document.getElementById('ewScanBar');if(b)b.style.width=Math.round(p*100)+'%'}},kind)}
     if(ewS){ewS.text=t;ewS.busy=false;if(!t.trim())ewS.err='No text was found. Try a sharper photo, flat and in good light.';ewRender()}}
   catch(x){if(ewS){ewS.busy=false;ewS.err=(x&&x.message)||'Could not read the photo.';ewRender()}}}
 
 function ewRender(){
   if(!ewS)return;const c=cases[ewS.cid];if(!c){ewClose();return}
   let ov=document.getElementById('ewOverlay');const keep=document.getElementById('ewInput');const keepVal=keep&&!ewS.fresh?keep.value:null;ewS.fresh=false;
-  if(!ov){ov=el('div','ew-ov');ov.id='ewOverlay';ov.onclick=e=>{if(e.target===ov)ewClose()};document.body.append(ov)}
+  if(!ov){ov=el('div','ew-ov');ov.id='ewOverlay';ov.onclick=e=>{if(e.target===ov&&!ewS.mandatory)ewClose()};document.body.append(ov)}
+  ov.dataset.mandatory=ewS.mandatory?'1':'';
   ov.replaceChildren();const w=el('div','ew');w.setAttribute('role','dialog');w.setAttribute('aria-modal','true');
-  const hd=el('div','ew-hd');hd.append(el('h2','','Entries for the worksheet and report'));const x=el('button','ew-x','×');x.type='button';x.setAttribute('aria-label','Close');x.onclick=ewClose;hd.append(x);
+  const hd=el('div','ew-hd');hd.append(el('h2','',ewS.set==='letter'?'Details from the forwarding letter':'Entries for the worksheet and report'));if(!ewS.mandatory){const x=el('button','ew-x','×');x.type='button';x.setAttribute('aria-label','Close');x.onclick=ewClose;hd.append(x)}
   const bd=el('div','ew-bd');const ft=el('div','ew-ft');
   const seg=el('div','ew-seg');EW_MODES.forEach(([m,l])=>{const b=el('button',m===ewS.mode?'on':'',l);b.type='button';b.setAttribute('aria-pressed',String(m===ewS.mode));b.onclick=()=>{if(ewS.rec){try{ewS.rec.abort()}catch(e){}ewS.rec=null}ewS.mode=m;ewS.err='';ewS.heard='';ewRender();if(m==='audio')ewListen()};seg.append(b)});bd.append(seg);
   const n=ewS.steps.length;
   if(ewS.i>=n){ // finished
-    const miss=ewMissing(c);bd.append(el('p','ew-lab',miss.length?miss.length+' entr'+(miss.length>1?'ies':'y')+' still empty':'All entries are filled'),
+    const miss=ewMissing(c,ewS.set);
+    if(ewS.set==='letter'){
+      if(!miss.length&&c.letterPending)saveCase(ewS.cid,{letterPending:null},'Forwarding letter details complete');
+      if(miss.length&&ewS.mandatory){bd.append(el('p','ew-lab',miss.length+' required detail'+(miss.length>1?'s are':' is')+' still empty'),el('p','sub','Every detail from the forwarding letter is needed before the case can be worked on.'));
+        const a=el('button','primary','Fill the remaining '+miss.length);a.type='button';a.onclick=()=>ewOpen(ewS.cid,ewS.mode,ewS.after,{set:'letter',mandatory:true});bd.append(a);w.append(hd,bd,ft);ov.append(w);return}
+      bd.append(el('p','ew-lab',miss.length?miss.length+' detail'+(miss.length>1?'s':'')+' still empty':'Forwarding letter details are complete'),el('p','sub','They now fill the worksheet, report, case flow checklist and other documents.'));
+      const r=el('div','rowbtns');const op=el('button','primary','Open the case');op.type='button';op.onclick=()=>{const cid=ewS.cid;const af=ewS.after;ewClose();if(af)af();else openSheet(cid,'docs')};r.append(op);bd.append(r);
+      w.append(hd,bd,ft);ov.append(w);return}
+    bd.append(el('p','ew-lab',miss.length?miss.length+' entr'+(miss.length>1?'ies':'y')+' still empty':'All entries are filled'),
       el('p','sub',miss.length?'You can fill the rest later in the Documents tab, or go through them again.':'Prepare the documents now, or close this and check the entries in the Documents tab.'));
     const r=el('div','rowbtns');[['worksheet','Case worksheet'],['report','Examination report']].forEach(([k,l],i)=>{const b=el('button',i?'':'primary',l);b.type='button';b.onclick=()=>{const cid=ewS.cid;ewClose();downloadDoc(k,cases[cid])};r.append(b)});
     if(miss.length){const a=el('button','','Fill the remaining '+miss.length);a.type='button';a.onclick=()=>ewOpen(ewS.cid,ewS.mode,ewS.after);r.append(a)}
@@ -2664,14 +2699,16 @@ function ewRender(){
     bd.append(r);
   }else{
     const lab=el('label','ew-lab',e.label);lab.htmlFor='ewInput';bd.append(lab);if(e.hint)bd.append(el('p','ew-hint',e.hint));
-    let f;if(e.type==='area'){f=el('textarea')}else{f=el('input');f.type=e.type==='date'?'date':e.type==='time'?'time':e.type==='num'?'number':'text';if(e.digits)f.setAttribute('inputmode','text');f.autocomplete='off'}
-    f.id='ewInput';f.value=ewS.pending!=null?ewS.pending:keepVal!=null?keepVal:ewVal(e,c);ewS.pending=null;if(e.hint&&e.type!=='date'&&e.type!=='time')f.placeholder=e.hint;
+    let f;if(e.type==='select'){f=el('select');const opts=[['','Choose…']].concat(e.options());opts.forEach(([v,l])=>{const o=el('option','',l);o.value=v;f.append(o)})}else if(e.type==='area'){f=el('textarea')}else{f=el('input');f.type=e.type==='date'?'date':e.type==='time'?'time':e.type==='num'?'number':'text';if(e.digits)f.setAttribute('inputmode','text');f.autocomplete='off'}
+    f.id='ewInput';f.value=ewS.pending!=null?ewS.pending:keepVal!=null?keepVal:ewVal(e,c);ewS.pending=null;if(e.hint&&e.type!=='date'&&e.type!=='time'&&e.type!=='select')f.placeholder=e.hint;
+    if(e.type==='select'&&ewS.mode!=='manual')f.style.fontSize='16px';
     f.onkeydown=ev=>{if(ev.key==='Enter'&&e.type!=='area'){ev.preventDefault();ewGo(1)}};bd.append(f);
-    if(ewS.mode==='audio'){
+    if(ewS.mandatory&&!e.opt)bd.append(el('p','ew-hint','Required.'));
+    if(ewS.mode==='audio'&&e.type!=='select'){
       const mw=el('div','ew-mic');const mb=el('button',ewS.rec?'on':'primary',ewS.rec?'■':'🎤');mb.type='button';mb.setAttribute('aria-label',ewS.rec?'Stop listening':'Speak this entry');mb.onclick=ewListen;
       const hb=el('div','ew-heard');hb.id='ewHeard';hb.textContent=ewS.heard||(e.type==='date'?'Tap and say the date, e.g. “12 November 2026”.':e.digits?'Tap and say the digits one by one.':'Tap and say the '+e.label.toLowerCase()+'.');
       mw.append(mb,hb);bd.append(mw)}
-    if(ewS.mode==='ocr'){
+    if(ewS.mode==='ocr'&&e.type!=='select'){
       if(e.ocr===null)bd.append(el('p','ew-hint','This entry is not printed on a letter or label. Type or speak it.'));
       const r=el('div','rowbtns');const pick=(lbl,cap,pri)=>{const i=el('input');i.type='file';i.accept='image/*';i.hidden=true;if(cap)i.setAttribute('capture','environment');else i.multiple=true;
         i.onchange=()=>{const fs=[...(i.files||[])];i.value='';ewScan(fs)};const b=el('button',pri?'primary':'',lbl);b.type='button';b.disabled=ewS.busy;b.onclick=()=>i.click();r.append(b,i)};
@@ -2686,7 +2723,7 @@ function ewRender(){
   }
   if(ewS.err)bd.append(el('div','banner',ewS.err));
   const bk=el('button','ghost','Back');bk.type='button';bk.disabled=ewS.i===0;bk.onclick=()=>ewGo(-1);
-  const sk=el('button','ghost','Skip');sk.type='button';sk.onclick=()=>ewGo(1,true);
+  const sk=el('button','ghost','Skip');sk.type='button';sk.onclick=()=>ewGo(1,true);if(ewS.mandatory&&e&&!e.special&&!e.opt)sk.hidden=true;
   const nx=el('button','primary',ewS.i===n-1?'Save and finish':e.special?'Continue':'Save and next');nx.type='button';nx.onclick=()=>ewGo(1);
   ft.append(bk,el('span','sp'),sk,nx);
   w.append(hd,bd,ft);ov.append(w);
@@ -2700,6 +2737,86 @@ function ewBox(c,body){
   const bar=el('div','ew-bar');const bi=el('i');bi.style.width=(need.length?Math.round(done/need.length*100):0)+'%';bar.append(bi);b.append(bar);
   const seg=el('div','ew-seg');EW_MODES.forEach(([m,l],i)=>{const bt=el('button',i===0?'primary':'',l);bt.type='button';bt.disabled=!canWrite;bt.onclick=()=>ewOpen(c.id,m);seg.append(bt)});b.append(seg);body.append(b)}
 function ewBeforeDoc(cid,k){if(k!=='worksheet'&&k!=='report'){downloadDoc(k,cases[cid]);return}ewPrompt(cid,{doc:k,after:()=>downloadDoc(k,cases[cid])})}
+
+/* ---------- New case: only the two numbers are typed; the rest of the CFSL number is fixed ---------- */
+function ncDigits(v,n){return String(v||'').replace(/\D/g,'').slice(0,n)}
+function ncBuild(a,b,y){return 'CFSL(DELHI)/'+String(a).padStart(5,'0')+'/COM/A'+String(b).padStart(5,'0')+'/'+String(y).padStart(2,'0')}
+function ncKey(s){return String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'').replace(/^CFSLDELHI/,'CFSLDELHI')}
+function ncPrompt(){
+  if(!canWrite){toast('You cannot add cases in this view');return}
+  ewClose();const ov=el('div','ew-ov');ov.id='ewOverlay';const w=el('div','ew');w.setAttribute('role','dialog');w.setAttribute('aria-modal','true');
+  const hd=el('div','ew-hd');hd.append(el('h2','','New case'));const x=el('button','ew-x','×');x.type='button';x.setAttribute('aria-label','Cancel');x.onclick=ewClose;hd.append(x);
+  const bd=el('div','ew-bd');bd.append(el('p','sub','Type only the two numbers of the CFSL number. The rest is filled in for you.'));
+  const yy=String(new Date().getFullYear()).slice(-2);
+  const row=el('div','nc-row');const mk=(id,lbl,ph,n)=>{const l=el('label','nc-f');l.append(el('span','',lbl));const i=el('input');i.id=id;i.type='text';i.setAttribute('inputmode','numeric');i.setAttribute('pattern','[0-9]*');i.autocomplete='off';i.placeholder=ph;i.maxLength=n;l.append(i);return [l,i]};
+  const [l1,a]=mk('nc-a','No. after DELHI','00291',5);const [l2,b]=mk('nc-b','No. after COM/A','00037',5);const [l3,y]=mk('nc-y','Year','26',2);y.value=yy;
+  row.append(l1,l2,l3);bd.append(row);
+  const pv=el('div','nc-pv');bd.append(pv);const er=el('div','banner');er.hidden=true;bd.append(er);
+  const ft=el('div','ew-ft');const cancel=el('button','ghost','Cancel');cancel.type='button';cancel.onclick=ewClose;
+  const full=el('button','ghost','Other number format');full.type='button';full.onclick=()=>{ewClose();openCase='__new';renderNew();$('#scrim').hidden=false;$('#sheet').hidden=false};
+  const go=el('button','primary','Add case');go.type='button';ft.append(cancel,full,el('span','sp'),go);
+  const dup=()=>{const k=ncKey(ncBuild(a.value,b.value,y.value));return list().find(c=>ncKey(c.cfsl)===k)};
+  const upd=()=>{[a,b,y].forEach((i,j)=>{const v=ncDigits(i.value,j<2?5:2);if(v!==i.value)i.value=v});
+    const ok=a.value&&b.value&&y.value.length===2;pv.replaceChildren();pv.append(el('span','','CFSL No. '),el('b','',ok?ncBuild(a.value,b.value,y.value):'CFSL(DELHI)/'+(a.value?a.value.padStart(5,'0'):'_____')+'/COM/A'+(b.value?b.value.padStart(5,'0'):'_____')+'/'+(y.value||'__')));
+    const d=ok&&dup();er.hidden=!d;if(d){er.replaceChildren(el('span','','This case is already registered. '));const o=el('button','ghost','Open it');o.type='button';o.onclick=()=>{ewClose();openSheet(d.id)};er.append(o)}
+    go.disabled=!ok||!!d};
+  [a,b,y].forEach(i=>{i.oninput=upd;i.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();if(!go.disabled)go.click()}}});
+  a.addEventListener('input',()=>{if(a.value.length===5)b.focus()});
+  go.onclick=async()=>{if(go.disabled)return;if(!db)return toast('Saving is unavailable in this view');go.disabled=true;
+    const cfsl=ncBuild(a.value,b.value,y.value);
+    const max=Math.max(0,...list().map(c=>c.sno||0));const sno=max+1;let id='c'+String(sno).padStart(3,'0');while(cases[id])id+='b';
+    const flow={};STEPS.forEach(s=>flow[s.k]=s.k==='recv');const nowIso=new Date().toISOString();
+    const data={sno,cfsl,rc:'',exhibits:null,parcels:null,received:todayISO(),opened:null,reported:null,collected:null,remarks:'',priority:'normal',officer:null,deadline:null,flow,flowAt:{recv:nowIso},createdAt:nowIso,letterPending:true};
+    try{await db.doc('cases/'+id).set(data);cases[id]=Object.assign({id},data);logAct(id,'New case registered');ewClose();openSheet(id,'docs');renderAll();
+      setTimeout(()=>ewPrompt(id,{set:'letter',mandatory:true}),60)}catch(err){go.disabled=false;handleErr(err)}};
+  w.append(hd,bd,ft);ov.append(w);ov.onclick=e=>{if(e.target===ov)ewClose()};document.body.append(ov);upd();setTimeout(()=>a.focus(),30)}
+(function(){const st=document.createElement('style');st.textContent=`
+.nc-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 76px;gap:10px}
+.nc-f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+.nc-f input{font-size:22px;letter-spacing:.08em;text-align:center;font-variant-numeric:tabular-nums;padding:10px 6px}
+.nc-pv{font-size:14px;padding:10px 12px;border-radius:9px;background:var(--panel-2);overflow-wrap:anywhere}
+.nc-pv b{font-family:var(--f-mono,monospace);font-size:15px}
+.cd-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.cd-grid>div{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border-bottom:1px solid var(--line);min-width:0}
+.cd-grid>div:nth-child(odd){border-right:1px solid var(--line)}
+.cd-grid span{font-size:11.5px;color:var(--muted)}.cd-grid b{font-size:14px;overflow-wrap:anywhere}
+.cd-grid b.miss{color:var(--warn);font-weight:600}
+@media (max-width:520px){.cd-grid{grid-template-columns:minmax(0,1fr)}.cd-grid>div:nth-child(odd){border-right:none}}`;document.head.appendChild(st)})();
+
+/* ---------- Case details at the top of Documents, laid out like the printed checklist ---------- */
+function cdBox(c,body){
+  const D=c.docs||{};const off=(OFFICERS.find(o=>o[0]===c.officer)||[])[1]||'';
+  const memo=[D.memoNo,D.memoDate?fmt(D.memoDate):''].filter(Boolean).join(' dated ');
+  const pe=[c.parcels!=null&&c.parcels!==''?c.parcels+' parcel'+(c.parcels==1?'':'s'):'',c.exhibits?c.exhibits+' exhibits':''].filter(Boolean).join(' / ');
+  const op=stepTime(c,'open');
+  const rows=[['CFSL No.',c.cfsl],['RC / FIR No.',[D.rcNo||c.rc,D.rcDate?'dated '+fmt(D.rcDate):''].filter(Boolean).join(' ')],['Diary No. CFSL',D.diaryNo],['Forwarding memo no. & date',memo],
+    ['Parcels / exhibits',pe],['Date received',c.received?fmt(c.received):''],['Date opened',op?fmt(dayOf(op)):'(when opened)'],['Reporting officer',off]];
+  const b=el('div','box');b.append(el('h2','','Case details'));
+  const miss=ewMissing(c,'letter').length;
+  b.append(el('p','sub',miss?miss+' detail'+(miss>1?'s':'')+' from the forwarding letter still missing. Fill them with:':'From the forwarding letter. Change any of them with:'));
+  const seg=el('div','ew-seg');EW_MODES.forEach(([m,l],i)=>{const bt=el('button',miss&&i===0?'primary':'',l);bt.type='button';bt.disabled=!canWrite;bt.onclick=()=>ewOpen(c.id,m,null,{set:'letter',all:!miss});seg.append(bt)});b.append(seg);
+  const g=el('div','cd-grid');rows.forEach(([k,v])=>{const d=el('div');d.append(el('span','',k),el('b',v?'':'miss',v||'Not entered'));g.append(d)});b.append(g);
+  const r=el('div','rowbtns');const ck=el('button','','Print case flow checklist');ck.type='button';ck.onclick=()=>downloadDoc('checklist',cases[c.id]);r.append(ck);b.append(r);
+  body.append(b)}
+
+/* ---------- Case flow checklist (Word), filled from this case ---------- */
+const CHECKLIST_TPL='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';
+async function buildChecklist(c){
+  const zip=await JSZip.loadAsync(Uint8Array.from(atob(CHECKLIST_TPL),ch=>ch.charCodeAt(0)));
+  const D=c.docs||{};const x=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const d=iso=>iso?dSep(dayOf(iso),'/'):'';
+  const op=stepTime(c,'open');
+  const map={CFSL:c.cfsl||'',RC:[D.rcNo||c.rc,D.rcDate?'dt. '+dSep(D.rcDate,'/'):''].filter(Boolean).join(' '),DIARY:D.diaryNo||'',
+    MEMO:[D.memoNo,D.memoDate?'dt. '+dSep(D.memoDate,'/'):''].filter(Boolean).join(' '),
+    PE:[c.parcels!=null&&c.parcels!==''?c.parcels+' parcel'+(c.parcels==1?'':'s'):'',c.exhibits?c.exhibits+' exhibits':''].filter(Boolean).join(' / '),
+    RCV:c.received?dSep(c.received,'/'):'',OPN:op?d(op):'',OF1:c.officer==='jiju'?'☒':'☐',OF2:c.officer==='rana'?'☒':'☐'};
+  const ofName=((OFFICERS.find(o=>o[0]===c.officer)||[])[1]||'').toLowerCase();
+  if(ofName.includes('jiju'))map.OF1='☒';if(ofName.includes('rana'))map.OF2='☒';
+  STEPS.forEach((s,i)=>{const n=String(i+1).padStart(2,'0');const done=stepDone(c,s.k);const t=done?stepTime(c,s.k):null;map['T'+n]=done?'☒':'☐';map['D'+n]=t?d(t):''});
+  let xml=await zip.file('word/document.xml').async('string');
+  xml=xml.replace(/\{([A-Z0-9]+)\}/g,(m,k)=>k in map?x(map[k]):m);
+  zip.file('word/document.xml',xml);
+  return zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'})}
 
 /* ---------- connect ---------- */
 (async()=>{
